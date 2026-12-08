@@ -202,6 +202,7 @@ fun main() {
     shareTest()
     castTest()
     csvMathTest()
+    blackCropTest()
     println(if (fails == 0) "\nALL PASSED" else "\n$fails FAILED")
     System.exit(if (fails == 0) 0 else 1)
 }
@@ -365,4 +366,32 @@ fun csvMathTest() {
     val g = AiQuiz.parseQuestions(good)
     check("ai already-escaped latex kept; real \\n kept", g.size == 1 && g[0].text == "${D}\\frac{1}{2}${D}" && g[0].explanation == "x\nয")
     check("prompt asks for latex", AiQuiz.buildPrompt("t", 5, "সহজ").contains("LaTeX"))
+}
+
+fun blackCropTest() {
+    val W = 400; val H = 800
+    val white = 0xFFB0B0B0.toInt(); val black = 0xFF000000.toInt()
+    // ওপর-নিচে ২০০ করে কালো, মাঝে ভিডিও
+    var r = BlackCrop.detect(W, H) { _, y -> if (y < 200 || y >= 600) black else white }
+    check("letterbox crop top/bottom", r.t == 200 && r.b == 600 && r.l == 0 && r.r == W)
+    // পিলারবক্স
+    r = BlackCrop.detect(W, H) { x, _ -> if (x < 60 || x >= 340) black else white }
+    check("pillarbox crop left/right", r.l == 60 && r.r == 340 && r.t == 0 && r.b == H)
+    // শুধু একদিকে কালো (অন্ধকার দৃশ্য) — কাটা হবে না
+    r = BlackCrop.detect(W, H) { _, y -> if (y < 300) black else white }
+    check("one-sided black is not cropped", r.isFull(W, H))
+    // পুরো কালো
+    r = BlackCrop.detect(W, H) { _, _ -> black }
+    check("all black untouched", r.isFull(W, H))
+    // স্বাভাবিক ছবি
+    r = BlackCrop.detect(W, H) { _, _ -> white }
+    check("normal frame untouched", r.isFull(W, H))
+    // স্ট্যাবিলাইজার: ঝলক বদলায় না, টিকে থাকলে বদলায়
+    val st = BlackCrop.Stabilizer(4)
+    val full = BlackCrop.Rect(0, 0, W, H); val cut = BlackCrop.Rect(0, 200, W, 600)
+    st.feed(full, W, H)
+    var got = st.feed(cut, W, H); got = st.feed(full, W, H); got = st.feed(cut, W, H)
+    check("stabilizer ignores flicker", got.isFull(W, H))
+    for (i in 1..4) got = st.feed(cut, W, H)
+    check("stabilizer adopts persistent change", got.t == 200 && got.b == 600)
 }

@@ -663,15 +663,37 @@ var MAXZ = 6;
 
 
 // পূর্ণ পর্দা: ব্রাউজারের Fullscreen API (না থাকলে, যেমন iPhone, শুধু ওপরের বার সরিয়ে পুরো জায়গা)
+// ছবি আড়াআড়ি হলে ফুল মোডে ফোন নিজে আড়াআড়ি হয় (অ্যান্ড্রয়েডে); আইফোনে সম্ভব নয়, তাই কাত করার কথা বলি
+function fsOrient() {
+  var v = $('#viewer');
+  if (!v.classList.contains('full') || !V.natW) return;
+  var wide = V.natW / V.natH > 1.2;
+  try {
+    var so = screen.orientation;
+    if (so && so.lock) {
+      var p = wide ? so.lock('landscape') : (V.natH / V.natW > 1.2 ? so.lock('portrait') : null);
+      if (p && p.catch) p.catch(function () {});
+    }
+  } catch (e) {}
+}
+function fsUnlock() {
+  try { if (screen.orientation && screen.orientation.unlock) screen.orientation.unlock(); } catch (e) {}
+}
 function enterFull() {
   var v = $('#viewer'); v.classList.add('full');
   var f = v.requestFullscreen || v.webkitRequestFullscreen;
   try { if (f) { var r = f.call(v); if (r && r.catch) r.catch(function () {}); } } catch (e) {}
+  setTimeout(fsOrient, 120);
   setTimeout(layoutFit, 150);
+  setTimeout(layoutFit, 600);
+  if (!document.fullscreenElement && !document.webkitFullscreenElement && V.natW / V.natH > 1.2 && innerHeight > innerWidth) {
+    toast('ছবি আড়াআড়ি — ফোন কাত করলে পুরো পর্দা ভরবে');
+  }
 }
 function exitFull() {
   var v = $('#viewer'), was = v.classList.contains('full');
   v.classList.remove('full');
+  fsUnlock();
   try {
     if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
   } catch (e) {}
@@ -679,7 +701,7 @@ function exitFull() {
 }
 function onFsChange() {
   if (!document.fullscreenElement && !document.webkitFullscreenElement && $('#viewer').classList.contains('full')) {
-    $('#viewer').classList.remove('full'); setTimeout(layoutFit, 150);
+    $('#viewer').classList.remove('full'); fsUnlock(); setTimeout(layoutFit, 150);
   }
 }
 document.addEventListener('fullscreenchange', onFsChange);
@@ -825,7 +847,11 @@ function endPtr(e) {
   if (had && e.type === 'pointerup' && !moved && keys.length === 0 && V.ok) {
     var now = Date.now();
     if (now - lastTap < 320) {
-      if (V.z > 1.05) { V.z = 1; applyT(); } else zoomAt(2.5, tapPos.x, tapPos.y);
+      if (V.z > 1.05) { V.z = 1; applyT(); }
+      else if (C.on) {
+        var fz = Math.max(vstage.clientWidth / V.w, vstage.clientHeight / V.h);
+        if (fz > 1.04) zoomAt(Math.min(fz, MAXZ), vstage.clientWidth / 2, vstage.clientHeight / 2); else zoomAt(2.5, tapPos.x, tapPos.y);
+      } else zoomAt(2.5, tapPos.x, tapPos.y);
       lastTap = 0;
     } else lastTap = now;
   }
@@ -865,7 +891,7 @@ function castUpdate(sc) {
     viewerEl.classList.add('castmode');
     V.ok = false; V.open = true;
     $('#vtitle').textContent = '📺 শিক্ষকের স্ক্রিন';
-    $('#vfoot').textContent = 'শিক্ষক স্ক্রিন দেখাচ্ছেন · জুম করে ছোট লেখা দেখতে পারেন';
+    $('#vfoot').textContent = 'শিক্ষক স্ক্রিন দেখাচ্ছেন · দুইবার ট্যাপ করলে পর্দা ভরে যায়';
     viewerEl.hidden = false; $('#shareFab').hidden = true;
     vctx.clearRect(0, 0, vcan.width, vcan.height);
     vwrap.style.visibility = 'hidden';
@@ -908,7 +934,7 @@ function showFrame(blob) {
   vimg.onload = function () {
     var changed = C.first || vimg.naturalWidth !== V.natW || vimg.naturalHeight !== V.natH;
     V.natW = vimg.naturalWidth; V.natH = vimg.naturalHeight;
-    if (changed) { V.ok = true; layoutFit(); }
+    if (changed) { V.ok = true; layoutFit(); fsOrient(); }
     C.first = false;
     if (!C.paused) { vwrap.style.visibility = 'visible'; vmsg.textContent = ''; }
     if (old) URL.revokeObjectURL(old);

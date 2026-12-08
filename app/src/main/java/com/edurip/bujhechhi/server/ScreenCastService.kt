@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import com.edurip.bujhechhi.core.BlackCrop
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
@@ -169,6 +170,7 @@ class ScreenCastService : Service() {
         if (stopping) return
         try {
             measure()
+            crop.reset()
             val old = reader
             val r = newReader()
             reader = r
@@ -206,17 +208,30 @@ class ScreenCastService : Service() {
         if (wait <= 0) flushNow() else h.postDelayed(flush, wait)
     }
 
+    private val crop = BlackCrop.Stabilizer()
     private val flush = Runnable { flushNow() }
 
     private fun flushNow() {
         val src = pending ?: return
         pending = null
         val q = quality()
-        val longest = maxOf(src.width, src.height)
-        val bmp = if (longest > q.longSide) {
+        // ভিডিওর চারপাশের কালো দাগ কেটে শুধু আসল অংশ পাঠাই
+        var base = src
+        try {
+            val rect = crop.feed(BlackCrop.detect(src.width, src.height) { x, y -> src.getPixel(x, y) }, src.width, src.height)
+            if (!rect.isFull(src.width, src.height) && rect.r <= src.width && rect.b <= src.height) {
+                base = Bitmap.createBitmap(src, rect.l, rect.t, rect.w, rect.h)
+            }
+        } catch (e: Exception) {
+            base = src
+        }
+        val longest = maxOf(base.width, base.height)
+        val scaled = if (longest > q.longSide) {
             val s = q.longSide.toFloat() / longest
-            Bitmap.createScaledBitmap(src, (src.width * s).toInt().coerceAtLeast(1), (src.height * s).toInt().coerceAtLeast(1), true)
-        } else src
+            Bitmap.createScaledBitmap(base, (base.width * s).toInt().coerceAtLeast(1), (base.height * s).toInt().coerceAtLeast(1), true)
+        } else base
+        if (base !== src && scaled !== base) base.recycle()
+        val bmp = scaled
         val bos = ByteArrayOutputStream(64 * 1024)
         bmp.compress(Bitmap.CompressFormat.JPEG, q.jpeg, bos)
         if (bmp !== src) src.recycle()
