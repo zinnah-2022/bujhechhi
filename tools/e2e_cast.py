@@ -62,7 +62,7 @@ with sync_playwright() as p:
     w0 = pg.evaluate("document.getElementById('vwrap').getBoundingClientRect().width")
     pg.mouse.dblclick(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2); time.sleep(0.3)
     w1 = pg.evaluate("document.getElementById('vwrap').getBoundingClientRect().width")
-    check("zoom allowed for reading", w1 > w0 * 2)
+    check("double-tap fills the screen in cast", w1 > w0 * 1.05)
     frame(); time.sleep(0.8)
     w2 = pg.evaluate("document.getElementById('vwrap').getBoundingClientRect().width")
     check("zoom kept when a new frame arrives", abs(w2 - w1) < 2)

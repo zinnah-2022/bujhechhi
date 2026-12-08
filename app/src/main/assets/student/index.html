@@ -838,6 +838,12 @@ vstage.addEventListener('pointermove', function (e) {
     lastDist = m.d; lastMid = { x: m.x, y: m.y };
   }
 });
+function dblZoom() {
+  if (V.z > 1.05) { V.z = 1; applyT(); return; }
+  var fz = Math.max(vstage.clientWidth / V.w, vstage.clientHeight / V.h);
+  if (viewerEl.classList.contains('castmode') && fz > 1.04) zoomAt(Math.min(fz, MAXZ), vstage.clientWidth / 2, vstage.clientHeight / 2);
+  else zoomAt(2.5, tapPos.x, tapPos.y);
+}
 function endPtr(e) {
   var had = !!ptrs[e.pointerId];
   delete ptrs[e.pointerId];
@@ -847,11 +853,7 @@ function endPtr(e) {
   if (had && e.type === 'pointerup' && !moved && keys.length === 0 && V.ok) {
     var now = Date.now();
     if (now - lastTap < 320) {
-      if (V.z > 1.05) { V.z = 1; applyT(); }
-      else if (C.on) {
-        var fz = Math.max(vstage.clientWidth / V.w, vstage.clientHeight / V.h);
-        if (fz > 1.04) zoomAt(Math.min(fz, MAXZ), vstage.clientWidth / 2, vstage.clientHeight / 2); else zoomAt(2.5, tapPos.x, tapPos.y);
-      } else zoomAt(2.5, tapPos.x, tapPos.y);
+      dblZoom();
       lastTap = 0;
     } else lastTap = now;
   }
