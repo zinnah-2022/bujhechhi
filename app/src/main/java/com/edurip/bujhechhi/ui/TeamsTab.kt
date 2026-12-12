@@ -174,5 +174,3 @@ fun TeamsTab(live: LiveSnapshot) {
         )
     }
 }
-
-private fun Modifier.width(30.dp): Modifier = this.then(Modifier.size(width = 30.dp, height = 24.dp))
