@@ -43,6 +43,16 @@ fun main() {
                         ))
                         reply(Json.write(mapOf("ok" to core.startQuiz(mq, "all", 30))))
                     }
+                    "teams" -> { val a = cmd[1].split(" "); core.teamsCreate(a[0].toInt(), a[1] == "1"); reply("{}") }
+                    "teamsclear" -> { core.teamsClear(); reply("{}") }
+                    "tsnap" -> {
+                        val s = core.snapshot()
+                        reply(Json.write(mapOf(
+                            "teams" to s.teams.map { mapOf("n" to it.name, "c" to it.count) },
+                            "students" to s.students.map { mapOf("n" to it.name, "t" to it.team) },
+                            "board" to s.teamBoard.map { mapOf("i" to it.idx, "p" to it.pts, "a" to it.avgPct) },
+                        )))
+                    }
                     "reveal" -> { core.quizReveal(); reply("{}") }
                     "next" -> reply(Json.write(mapOf("ok" to core.quizNext())))
                     "quizend" -> { core.quizEnd(); reply("{}") }

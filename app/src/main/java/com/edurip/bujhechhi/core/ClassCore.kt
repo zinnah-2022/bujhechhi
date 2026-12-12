@@ -14,7 +14,13 @@ data class LiveStudent(
     val shared: Boolean,     // একই ডিভাইসে একাধিক জন
     val qDone: Int,          // কুইজে কয়টা উত্তর দিয়েছে (step মোডে বর্তমান প্রশ্নে ০/১)
     val qOf: Int,            // কুইজ না থাকলে ০
+    val team: Int = -1,      // দল না থাকলে -১
 )
+
+data class LiveTeam(val idx: Int, val name: String, val color: String, val count: Int)
+
+/** দলের স্কোর: pts = যত প্রশ্নে দলের সংখ্যাগরিষ্ঠ উত্তর ঠিক, avgPct = সদস্যদের গড় সঠিক শতাংশ। */
+data class LiveTeamScore(val idx: Int, val pts: Int, val avgPct: Int, val members: Int, val asked: Int)
 
 data class LiveQuiz(
     val title: String,
@@ -64,6 +70,9 @@ data class LiveSnapshot(
     val share: LiveShare? = null,
     val cast: LiveCast? = null,
     val joinLocked: Boolean = false,
+    val teams: List<LiveTeam> = emptyList(),
+    val teamBoard: List<LiveTeamScore> = emptyList(),
+    val teamBoardFinal: Boolean = false,
 ) {
     companion object {
         val EMPTY = LiveSnapshot(
@@ -114,7 +123,8 @@ class ClassCore(
 
     /** কুইজ শেষের ফল: প্রত্যেকের জন্য সঠিক/উত্তর দেওয়া সংখ্যা ও প্রশ্নভিত্তিক চিহ্ন ("1" ঠিক, "0" ভুল, "-" দেয়নি)। */
     private class ProfRes(val correct: Int, val answered: Int, val marks: String)
-    private class QuizResult(val id: Long, val title: String, val n: Int, val per: Map<Long, ProfRes>, val avgPct: Int, val takers: Int)
+    private class QuizResult(val id: Long, val title: String, val n: Int, val per: Map<Long, ProfRes>, val avgPct: Int, val takers: Int, val board: List<LiveTeamScore> = emptyList())
+    private class Team(var name: String, val color: String)
 
     private class Stroke(val k: Int, val color: String) {
         val pts = ArrayList<Double>()
@@ -151,6 +161,8 @@ class ClassCore(
     private val blockedCids = HashSet<String>()
     private val kickedSids = HashSet<Long>()
     private var joinLocked = false
+    private val teams = ArrayList<Team>()
+    private val teamOf = HashMap<Long, Int>()
     private var alertLatched = false
     private var alertSeq = 0
     private val roster = ArrayList<StudentRec>()
@@ -214,6 +226,7 @@ class ClassCore(
         roster.clear(); roster.addAll(store.rosterAll())
         bindings.clear(); bindings.putAll(store.bindings())
         blockedCids.clear(); kickedSids.clear(); joinLocked = false
+        teams.clear(); teamOf.clear()
         dirty = true
         info
     }
@@ -232,6 +245,7 @@ class ClassCore(
         store.sessionEnd(s.id, clock())
         session = null
         blockedCids.clear(); kickedSids.clear(); joinLocked = false
+        teams.clear(); teamOf.clear()
         participants.clear(); nameIndex.clear(); devices.clear(); connToCid.clear()
         topic = null; fb.clear(); run = null; lastResult = null; share = null; castOn = false; castPaused = false
         dirty = true
@@ -257,7 +271,7 @@ class ClassCore(
     fun kick(sid: Long, block: Boolean = false) = locked {
         val p = participants.remove(sid) ?: return@locked
         nameIndex.remove(nameKey(p.name))
-        fb.remove(sid)
+        fb.remove(sid); teamOf.remove(sid)
         kickedSids.add(sid)
         val d = devices[p.cid]
         if (d != null) {
@@ -279,7 +293,7 @@ class ClassCore(
         val p = participants.remove(sid)
         if (p != null) {
             nameIndex.remove(nameKey(p.name))
-            fb.remove(sid)
+            fb.remove(sid); teamOf.remove(sid)
             kickedSids.add(sid)
             devices[p.cid]?.let { d -> d.sids.remove(sid); pushState(d) }
         }
@@ -290,6 +304,104 @@ class ClassCore(
     fun setJoinLocked(b: Boolean) = locked {
         joinLocked = b
         dirty = true
+    }
+
+
+    // ---------------------------------------------------------------- দল (শুধু এই ক্লাসের জন্য)
+
+    private val teamNames = listOf("লাল বাঘ", "নীল ঈগল", "সবুজ কচ্ছপ", "হলুদ সিংহ", "বেগুনি হরিণ", "কমলা শিয়াল")
+    private val teamColors = listOf("#dc2626", "#2563eb", "#16a34a", "#ca8a04", "#7c3aed", "#ea580c")
+
+    /**
+     * [n]টি দল বানিয়ে সবাইকে ভাগ করে (পুরনো ভাগ মুছে যায়, কাস্টম নাম থাকে)।
+     * [balanced] হলে এই ক্লাসের শেষ কুইজের স্কোর দেখে শক্ত-দুর্বল ছড়িয়ে দেয়; স্কোর না থাকলে এলোমেলো।
+     */
+    fun teamsCreate(n: Int, balanced: Boolean) = locked {
+        if (session == null) return@locked
+        val k = n.coerceIn(2, 6)
+        while (teams.size > k) teams.removeAt(teams.size - 1)
+        while (teams.size < k) teams.add(Team(teamNames[teams.size], teamColors[teams.size]))
+        teamOf.clear()
+        val sids = participants.keys.toMutableList()
+        val res = lastResult?.per
+        if (balanced && res != null && res.isNotEmpty()) {
+            // একই স্কোরের মধ্যে এলোমেলো, তারপর সাপের মতো বাঁকানো ভাগ (০,১,২,২,১,০,…)
+            sids.shuffle(random)
+            sids.sortByDescending { res[it]?.correct ?: 0 }
+            for ((i, sid) in sids.withIndex()) {
+                val round = i / k
+                val pos = i % k
+                teamOf[sid] = if (round % 2 == 0) pos else k - 1 - pos
+            }
+        } else {
+            sids.shuffle(random)
+            for ((i, sid) in sids.withIndex()) teamOf[sid] = i % k
+        }
+        broadcastState()
+    }
+
+    fun teamsMove(sid: Long, team: Int) = locked {
+        if (team !in teams.indices || sid !in participants) return@locked
+        teamOf[sid] = team
+        broadcastState()
+    }
+
+    fun teamsRename(team: Int, name: String) = locked {
+        val t = teams.getOrNull(team) ?: return@locked
+        val n = name.trim().take(24)
+        if (n.isEmpty()) return@locked
+        t.name = n
+        broadcastState()
+    }
+
+    fun teamsClear() = locked {
+        if (teams.isEmpty()) return@locked
+        teams.clear(); teamOf.clear()
+        broadcastState()
+    }
+
+    /** দেরিতে ঢোকা ছাত্র সবচেয়ে ছোট দলে যায়। */
+    private fun assignTeam(sid: Long) {
+        if (teams.isEmpty() || teamOf.containsKey(sid)) return
+        val counts = IntArray(teams.size)
+        for ((id, t) in teamOf) if (id in participants && t in counts.indices) counts[t]++
+        var best = 0
+        for (i in counts.indices) if (counts[i] < counts[best]) best = i
+        teamOf[sid] = best
+    }
+
+    /** [idxs] প্রশ্নগুলোর ভিত্তিতে দলের স্কোর; সংখ্যাগরিষ্ঠ ঠিক হলে ১ পয়েন্ট (সমান ভোটে পয়েন্ট নেই), পরে গড় শতাংশ। */
+    private fun computeBoard(r: QuizRun, idxs: List<Int>): List<LiveTeamScore> {
+        if (teams.isEmpty() || idxs.isEmpty()) return emptyList()
+        val qs = r.set.questions
+        val out = ArrayList<LiveTeamScore>()
+        for (t in teams.indices) {
+            val members = teamOf.filter { it.value == t && participants.containsKey(it.key) }.keys.toList()
+            var pts = 0
+            for (qi in idxs) {
+                if (qi !in qs.indices) continue
+                val votes = IntArray(qs[qi].options.size)
+                for (sid in members) {
+                    val o = r.answers[sid]?.get(qi) ?: continue
+                    if (o in votes.indices) votes[o]++
+                }
+                val mx = votes.maxOrNull() ?: 0
+                if (mx > 0 && votes.count { it == mx } == 1 && votes.indexOf(mx) == qs[qi].correct) pts++
+            }
+            var sum = 0
+            for (sid in members) {
+                var c = 0
+                for (qi in idxs) if (qi in qs.indices && r.answers[sid]?.get(qi) == qs[qi].correct) c++
+                sum += c * 100 / idxs.size
+            }
+            out.add(LiveTeamScore(t, pts, if (members.isEmpty()) 0 else sum / members.size, members.size, idxs.size))
+        }
+        return out.sortedWith(compareByDescending<LiveTeamScore> { it.pts }.thenByDescending { it.avgPct })
+    }
+
+    private fun liveBoard(): List<LiveTeamScore> {
+        val r = run ?: return emptyList()
+        return computeBoard(r, r.revealed.sorted())
     }
 
     fun startQuiz(set: QuizSet, mode: String, secsPerQ: Int): Boolean = locked {
@@ -366,7 +478,7 @@ class ClassCore(
             per[sid] = ProfRes(c, a, sb.toString())
             if (a > 0) { sumPct += c * 100 / asked; takers++ }
         }
-        return QuizResult(r.runId, r.set.title, asked, per, if (takers > 0) sumPct / takers else 0, takers)
+        return QuizResult(r.runId, r.set.title, asked, per, if (takers > 0) sumPct / takers else 0, takers, computeBoard(r, (0 until asked).toList()))
     }
 
     /** প্রতি সেকেন্ডে হোস্ট এটা ডাকবে: সময় শেষ হলে উত্তর বন্ধ। */
@@ -609,6 +721,7 @@ class ClassCore(
         nameIndex[nameKey(p.name)] = p.sid
         store.sessionAttend(s.id, p.sid)
         dev.sids.add(p.sid)
+        assignTeam(p.sid)
         dirty = true
         return p
     }
@@ -696,6 +809,7 @@ class ClassCore(
         if (!dev.sids.remove(sid)) return
         val p = participants.remove(sid)
         if (p != null) nameIndex.remove(nameKey(p.name))
+        teamOf.remove(sid)
         if (bindings[sid] == dev.cid) {
             bindings.remove(sid)
             store.bindClear(sid)
@@ -783,6 +897,17 @@ class ClassCore(
         dirty = true
     }
 
+    private fun teamBoardJson(): Any? {
+        if (teams.isEmpty()) return null
+        val live = run != null
+        val b = if (live) liveBoard() else (lastResult?.board ?: emptyList())
+        if (b.isEmpty()) return null
+        return mapOf(
+            "fin" to (if (live) 0 else 1),
+            "l" to b.map { mapOf("i" to it.idx, "p" to it.pts, "a" to it.avgPct, "m" to it.members, "q" to it.asked) },
+        )
+    }
+
     private fun stateJson(dev: Device): String {
         val s = session ?: return err("nosession")
         val r = run
@@ -792,6 +917,7 @@ class ClassCore(
             m["sid"] = sid
             m["name"] = p.name
             m["fb"] = fb[sid]
+            teamOf[sid]?.let { m["tm"] = it }
             if (r != null) {
                 val mine = r.answers[sid]
                 val a = LinkedHashMap<String, Int>()
@@ -844,6 +970,8 @@ class ClassCore(
                 "profiles" to profiles,
                 "quiz" to quiz,
                 "qr" to lastResult?.let { mapOf("id" to it.id, "title" to it.title, "n" to it.n, "avg" to it.avgPct, "tk" to it.takers) },
+                "teams" to (if (teams.isEmpty()) null else teams.mapIndexed { i, t -> mapOf("i" to i, "n" to t.name, "c" to t.color) }),
+                "tb" to teamBoardJson(),
                 "sh" to shareView,
                 "sc" to (if (castOn) mapOf("p" to (if (castPaused) 1 else 0)) else null),
             ),
@@ -877,6 +1005,7 @@ class ClassCore(
                 shared = (d?.sids?.size ?: 0) > 1,
                 qDone = qDone,
                 qOf = qOf,
+                team = teamOf[p.sid] ?: -1,
             )
         }
         val g = students.count { it.status == "G" }
@@ -924,6 +1053,9 @@ class ClassCore(
             none = students.size - g - y - rd,
             alertSeq = alertSeq,
             joinLocked = joinLocked,
+            teams = teams.mapIndexed { i, t -> LiveTeam(i, t.name, t.color, teamOf.count { it.value == i && participants.containsKey(it.key) }) },
+            teamBoard = if (teams.isEmpty()) emptyList() else if (run != null) liveBoard() else (lastResult?.board ?: emptyList()),
+            teamBoardFinal = run == null,
             quiz = liveQuiz,
             cast = if (castOn) LiveCast(castPaused, castQ) else null,
             share = share?.let { sh ->

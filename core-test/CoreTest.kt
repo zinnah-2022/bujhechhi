@@ -203,6 +203,7 @@ fun main() {
     castTest()
     csvMathTest()
     blackCropTest()
+    teamsTest()
     println(if (fails == 0) "\nALL PASSED" else "\n$fails FAILED")
     System.exit(if (fails == 0) 0 else 1)
 }
@@ -394,4 +395,61 @@ fun blackCropTest() {
     check("stabilizer ignores flicker", got.isFull(W, H))
     for (i in 1..4) got = st.feed(cut, W, H)
     check("stabilizer adopts persistent change", got.t == 200 && got.b == 600)
+}
+
+fun teamsTest() {
+    val store = MemStore()
+    val core = ClassCore(store, random = java.util.Random(7))
+    val tr = Rec(); core.transport = tr
+    val s = core.startSession("দল")
+    val names = listOf("এ", "বি", "সি", "ডি", "ই", "এফ")
+    for ((i, n) in names.withIndex()) {
+        core.onMessage("c$i", """{"t":"hello","cid":"device-t$i-aaaa","code":"${s.code}"}""")
+        core.onMessage("c$i", Json.write(mapOf("t" to "join", "name" to n)))
+    }
+    core.teamsCreate(2, false)
+    var snap = core.snapshot()
+    check("two teams, 3 each", snap.teams.size == 2 && snap.teams.all { it.count == 3 })
+    check("all students have a team", snap.students.all { it.team in 0..1 })
+    val st = tr.last("c0", "state")!!
+    check("state has teams + tm", st["teams"].asList()!!.size == 2 && st["profiles"].asList()!![0].asMap()!!["tm"] != null)
+    // দেরিতে ঢোকা ছাত্র
+    core.onMessage("c9", """{"t":"hello","cid":"device-t9-aaaa","code":"${s.code}"}""")
+    core.onMessage("c9", Json.write(mapOf("t" to "join", "name" to "জি")))
+    snap = core.snapshot()
+    check("late joiner goes to a team", snap.students.first { it.name == "জি" }.team in 0..1 && snap.teams.sumOf { it.count } == 7)
+    // কুইজ: দল ০ সবাই ঠিক, দল ১ সবাই ভুল
+    val qs = listOf(Question("১+১?", listOf("১", "২", "৩"), 1, ""), Question("২+২?", listOf("৩", "৪", "৫"), 1, ""))
+    core.startQuiz(QuizSet(1, "টেস্ট", qs), "all", 60)
+    for (stu in snap.students) {
+        val i = names.indexOf(stu.name).let { if (it < 0) 9 else it }
+        val right = stu.team == 0
+        for (q in 0..1) core.onMessage("c$i", """{"t":"ans","sid":${stu.sid},"q":$q,"o":${if (right) 1 else 0}}""")
+    }
+    check("no board before reveal", core.snapshot().teamBoard.all { it.pts == 0 } || core.snapshot().teamBoard.isEmpty())
+    core.quizReveal()
+    val b = core.snapshot().teamBoard
+    check("board ranks team 0 first with 2 pts", b.isNotEmpty() && b[0].idx == 0 && b[0].pts == 2 && b[0].avgPct == 100 && b[1].pts == 0)
+    check("student state carries live board", (tr.last("c0", "state")!!["tb"].asMap()!!["l"].asList()!!.size) == 2)
+    core.quizEnd()
+    val fin = core.snapshot()
+    check("final board kept after quiz", fin.teamBoardFinal && fin.teamBoard.isNotEmpty() && fin.teamBoard[0].idx == 0)
+    // ভারসাম্য ভাগ: শক্তরা ছড়িয়ে যায়
+    val strongBefore = fin.students.filter { it.team == 0 }.map { it.sid }.toSet()
+    core.teamsCreate(2, true)
+    val after = core.snapshot()
+    val strongSplit = after.students.filter { it.sid in strongBefore }.groupBy { it.team }.values.map { it.size }
+    check("balanced split spreads strong students", strongSplit.size == 2 && strongSplit.all { it in 1..3 })
+    // সরানো, নাম বদল, কিক
+    val mover = after.students.first { it.team == 0 }
+    core.teamsMove(mover.sid, 1)
+    check("manual move", core.snapshot().students.first { it.sid == mover.sid }.team == 1)
+    core.teamsRename(1, "আমার দল")
+    check("rename team", core.snapshot().teams[1].name == "আমার দল")
+    core.kick(mover.sid)
+    check("kick removes from team counts", core.snapshot().teams.sumOf { it.count } == 6)
+    core.teamsCreate(3, false)
+    check("recreate keeps custom name only within range", core.snapshot().teams.size == 3 && core.snapshot().teams[1].name == "আমার দল")
+    core.teamsClear()
+    check("teams cleared", core.snapshot().teams.isEmpty() && core.snapshot().students.all { it.team == -1 })
 }

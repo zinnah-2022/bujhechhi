@@ -131,6 +131,22 @@ header h1{font-size:18px;margin:0;font-weight:700;flex:1;white-space:nowrap;over
 .rdots{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:14px;padding:14px;background:var(--card);border:1px solid var(--line);border-radius:18px}
 .rdots span{width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;color:#fff}
 .rdots .y{background:var(--g)} .rdots .n{background:var(--r)} .rdots .s{background:var(--mute);opacity:.6}
+.tbadge{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:10px 14px;border-radius:14px;color:#fff;font-weight:800;font-size:16px}
+.tbadge i{width:14px;height:14px;border-radius:50%;background:#fff;opacity:.9}
+.tboard{margin-top:16px;background:var(--card,#fff);border:1px solid rgba(0,0,0,.08);border-radius:16px;padding:12px 14px;text-align:left}
+.tboard h4{margin:0 0 6px;font-size:16px}
+.tboard .row{display:flex;align-items:center;gap:10px;padding:7px 0}
+.tboard .row.me{font-weight:800}
+.tboard .dot{width:14px;height:14px;border-radius:50%;flex:none}
+.tboard .nm{flex:1}
+.tboard .pt{text-align:right;line-height:1.2}
+.tboard .pt small{display:block;color:var(--mute);font-size:12px;font-weight:400}
+.tboard .rk{width:26px;text-align:center}
+#tsplash{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-align:center;padding:24px}
+#tsplash[hidden]{display:none}
+#tsplash .a{font-size:20px;opacity:.9}
+#tsplash .b{font-size:44px;font-weight:900;margin:10px 0}
+#tsplash .c{font-size:16px;opacity:.9}
 .ravg{margin-top:12px;color:var(--mute);font-size:15px}
 .rok{margin-top:16px;width:100%;padding:15px;border-radius:16px;background:var(--acc);color:#fff;font-weight:800;font-size:18px}
 .score{margin-top:16px;text-align:center;font-size:20px;font-weight:800;padding:16px;border-radius:18px;background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow)}
@@ -199,6 +215,7 @@ header h1{font-size:18px;margin:0;font-weight:700;flex:1;white-space:nowrap;over
 </head>
 <body>
 <div id="app"></div>
+<div id="tsplash" hidden></div>
 
 <div id="sheet" class="sheet" hidden>
   <div class="panel" role="dialog" aria-modal="true">
@@ -343,6 +360,7 @@ function handle(m) {
       var tidChanged = lastTid !== null && lastTid !== m.tid && m.tid !== 0;
       lastTid = m.tid;
       render();
+      checkTeamChange(m);
       shareUpdate(m.sh || null);
       castUpdate(m.sc || null);
       if (tidChanged) { flashTopic(); buzz(60); }
@@ -408,6 +426,42 @@ function toast(msg) {
   var t = $('#toast'); t.textContent = msg; t.classList.add('show');
   clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 2600);
 }
+// ---- দল
+function teamById(i) { if (!S || !S.teams) return null; for (var k = 0; k < S.teams.length; k++) if (S.teams[k].i === i) return S.teams[k]; return null; }
+var lastTm = {}, splashTimer = 0;
+function teamSplash(t) {
+  var el = $('#tsplash'); if (!el || !t) return;
+  el.style.background = t.c;
+  el.innerHTML = '<div class="a">তুমি আছো</div><div class="b">' + esc(t.n) + '</div><div class="c">দলে — ট্যাপ করে বন্ধ করো</div>';
+  el.hidden = false; buzz(80);
+  clearTimeout(splashTimer); splashTimer = setTimeout(function () { el.hidden = true; }, 3500);
+}
+$('#tsplash').addEventListener('click', function () { this.hidden = true; });
+function checkTeamChange(m) {
+  if (!m.teams) { lastTm = {}; return; }
+  var active0 = null;
+  m.profiles.forEach(function (p) {
+    if (p.tm === undefined) return;
+    if (lastTm[p.sid] !== p.tm) { if (active0 === null || p.sid === active) active0 = p; lastTm[p.sid] = p.tm; }
+  });
+  if (active0) { var t = teamById(active0.tm); if (t) teamSplash(t); }
+}
+function teamBadge(P) {
+  var t = P && P.tm !== undefined ? teamById(P.tm) : null;
+  return t ? '<div class="tbadge" style="background:' + t.c + '"><i></i>তোমার দল: ' + esc(t.n) + '</div>' : '';
+}
+function boardView(P) {
+  if (!S.tb || !S.tb.l || !S.tb.l.length) return '';
+  var h = '<div class="tboard"><h4>' + (S.tb.fin ? '🏆 দলের শেষ ফল' : '📊 দলের স্কোর') + '</h4>';
+  S.tb.l.forEach(function (x, rank) {
+    var t = teamById(x.i); if (!t) return;
+    var me = P && P.tm === x.i;
+    h += '<div class="row' + (me ? ' me' : '') + '"><span class="rk">' + (rank === 0 && (x.p + x.a) > 0 ? '🥇' : bn(rank + 1)) + '</span>' +
+      '<i class="dot" style="background:' + t.c + '"></i><span class="nm">' + esc(t.n) + (me ? ' (তোমার)' : '') + '</span>' +
+      '<span class="pt">' + bn(x.p) + '/' + bn(x.q) + ' পয়েন্ট<small>গড় ' + bn(x.a) + '%</small></span></div>';
+  });
+  return h + '</div>';
+}
 function flashTopic() {
   var el = $('#topicCard'); if (!el) return;
   el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
@@ -461,6 +515,7 @@ function liveScreen() {
     h += '<button class="tab add" data-act="add">＋ আরেকজন</button></div>';
   }
   if (P) {
+    h += teamBadge(P);
     h += (S.quiz ? quizView(P) : showResult(P) ? resultView(P) : feedbackView(P));
     h += '<button class="link" data-act="leave">ভুল নাম? “' + esc(P.name) + '” সরিয়ে দিন</button>';
   }
@@ -493,6 +548,7 @@ function resultView(P) {
   }
   h += '</div>';
   if (S.qr.tk > 0) h += '<div class="ravg">ক্লাসের গড়: ' + bn(S.qr.avg) + '%</div>';
+  h += boardView(P);
   h += '<button class="rok" data-act="qrok">ঠিক আছে ✓</button></div>';
   return h;
 }
@@ -552,6 +608,7 @@ function quizView(P) {
     var ok = 0, tot = q.rev.length;
     q.rev.forEach(function (r) { if (a[String(r.i)] === r.c) ok++; });
     if (tot) h += '<div class="score">' + esc(P.name) + '-এর স্কোর: ' + bn(ok) + '/' + bn(tot) + '</div>';
+    h += boardView(P);
   }
   return h;
 }
