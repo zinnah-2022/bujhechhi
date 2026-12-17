@@ -6,6 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.media.projection.MediaProjectionManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -44,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -204,6 +207,26 @@ private fun ClassWeb(url: String, onLeave: () -> Unit) {
     }
 
     val host = remember(url) { Uri.parse(url).host }
+
+    // অ্যান্ড্রয়েড ১৩+: স্ক্রিন শেয়ারের নোটিফিকেশন (বন্ধ বাটনসহ) দেখাতে অনুমতি একবার চাওয়া হয়
+    val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) notifPerm.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+    }
+    // ইন্টারনেটহীন হটস্পটে ফোন যেন মোবাইল ডেটায় না সরে যায়: অ্যাপের নেটওয়ার্ক ওয়াইফাইতে বাঁধা হয়
+    DisposableEffect(Unit) {
+        val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        try {
+            @Suppress("DEPRECATION")
+            val wifi = cm.allNetworks.firstOrNull {
+                cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+            }
+            if (wifi != null) cm.bindProcessToNetwork(wifi)
+        } catch (e: Exception) { /* উপেক্ষা */ }
+        onDispose { try { cm.bindProcessToNetwork(null) } catch (e: Exception) { /* উপেক্ষা */ } }
+    }
     val web = remember(url) {
         WebView(ctx).apply {
             settings.javaScriptEnabled = true
