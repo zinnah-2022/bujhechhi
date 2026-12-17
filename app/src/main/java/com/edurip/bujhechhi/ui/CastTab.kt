@@ -44,7 +44,7 @@ import kotlinx.coroutines.delay
 
 /** শিক্ষকের স্ক্রিন শিক্ষার্থীদের দেখানোর নিয়ন্ত্রণ। শিক্ষার্থীরা শুধু দেখতে পারে। */
 @Composable
-fun CastTab(cast: LiveCast?) {
+fun CastTab(cast: LiveCast?, stu: com.edurip.bujhechhi.core.LiveStuShare? = null) {
     val ctx = LocalContext.current
     var quality by remember { mutableStateOf(1) }
     val hub = ClassEngine.screenHub
@@ -84,6 +84,7 @@ fun CastTab(cast: LiveCast?) {
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        StuShareCard(stu)
         if (cast == null) {
             Text("📺 আপনার ফোনের স্ক্রিন সবাইকে দেখান", fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Text(

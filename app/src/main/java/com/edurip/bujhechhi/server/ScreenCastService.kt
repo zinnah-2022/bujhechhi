@@ -51,6 +51,10 @@ class ScreenCastService : Service() {
     private var held: ByteArray? = null
     private var cb: ComponentCallbacks? = null
     private var stopping = false
+    private var upUrl: String? = null   // শিক্ষার্থীর মোড: এই ঠিকানায় ছবি পাঠায়
+    private val student get() = upUrl != null
+    private val uploader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var upBusy = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -66,15 +70,16 @@ class ScreenCastService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                ClassEngine.castStop()
+                if (student) endStudent() else ClassEngine.castStop()
                 return START_NOT_STICKY
             }
             ACTION_TOGGLE -> {
-                ClassEngine.castPause(!ClassEngine.castPaused)
+                if (!student) ClassEngine.castPause(!ClassEngine.castPaused)
                 return START_NOT_STICKY
             }
         }
         if (projection != null) return START_NOT_STICKY
+        intent?.getStringExtra("up")?.let { upUrl = it }
         val rc = intent?.getIntExtra("rc", 0) ?: 0
         @Suppress("DEPRECATION")
         val data: Intent? = if (Build.VERSION.SDK_INT >= 33) intent?.getParcelableExtra("data", Intent::class.java) else intent?.getParcelableExtra("data")
@@ -86,13 +91,14 @@ class ScreenCastService : Service() {
             startForeground(NOTIF_ID, n)
         }
         if (data == null) {
-            ClassEngine.castStop()
+            if (student) endStudent() else ClassEngine.castStop()
             return START_NOT_STICKY
         }
         try {
             begin(rc, data)
+            if (student) StudentShare.notify(true)
         } catch (e: Exception) {
-            ClassEngine.castStop()
+            if (student) endStudent() else ClassEngine.castStop()
         }
         return START_NOT_STICKY
     }
@@ -107,7 +113,7 @@ class ScreenCastService : Service() {
         projection = proj
         proj.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
-                if (!stopping) ClassEngine.castStop()
+                if (!stopping) { if (student) endStudent() else ClassEngine.castStop() }
             }
         }, h)
         measure()
@@ -182,7 +188,7 @@ class ScreenCastService : Service() {
         }
     }
 
-    private fun quality(): Quality = when (ClassEngine.core.castQualityNow()) {
+    private fun quality(): Quality = if (student) Quality(960, 55, 4) else when (ClassEngine.core.castQualityNow()) {
         0 -> Quality(800, 50, 4)
         2 -> Quality(1500, 72, 8)
         else -> Quality(1100, 60, 6)
@@ -238,7 +244,45 @@ class ScreenCastService : Service() {
         bmp.recycle()
         val bytes = bos.toByteArray()
         lastSent = SystemClock.elapsedRealtime()
-        if (ClassEngine.castPaused) held = bytes else ClassEngine.screenHub.publish(bytes)
+        if (student) upload(bytes)
+        else if (ClassEngine.castPaused) held = bytes else ClassEngine.screenHub.publish(bytes)
+    }
+
+    /** শিক্ষকের সার্ভারে ছবি পাঠায়; আগের ছবি তখনো যাচ্ছে হলে এটা বাদ। অনুমতি না থাকলে (৪০৯) থেমে যায়। */
+    private fun upload(bytes: ByteArray) {
+        val u = upUrl ?: return
+        if (upBusy) return
+        upBusy = true
+        uploader.execute {
+            try {
+                val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                c.requestMethod = "POST"
+                c.connectTimeout = 3000
+                c.readTimeout = 4000
+                c.doOutput = true
+                c.setFixedLengthStreamingMode(bytes.size)
+                c.setRequestProperty("Content-Type", "image/jpeg")
+                c.outputStream.use { it.write(bytes) }
+                val code = c.responseCode
+                c.disconnect()
+                if (code == 409) {
+                    failStreak = 99
+                } else if (code in 200..299) failStreak = 0 else failStreak++
+            } catch (e: Exception) {
+                failStreak++
+            } finally {
+                upBusy = false
+            }
+            if (failStreak >= 15 || failStreak == 99) handler?.post { endStudent() }
+        }
+    }
+
+    @Volatile private var failStreak = 0
+
+    private fun endStudent() {
+        if (stopping) return
+        StudentShare.notify(false)
+        stopSelf()
     }
 
     private fun resumed() {
@@ -259,12 +303,12 @@ class ScreenCastService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
-            .setContentTitle(if (paused) "⏸ স্ক্রিন শেয়ার বিরতিতে" else "📺 আপনার স্ক্রিন শিক্ষার্থীদের দেখানো হচ্ছে")
-            .setContentText(if (paused) "শিক্ষার্থীরা এখন কিছু দেখছে না" else "পর্দায় যা হচ্ছে সবাই দেখছে")
+            .setContentTitle(if (student) "📺 আপনার স্ক্রিন সবাইকে দেখানো হচ্ছে" else if (paused) "⏸ স্ক্রিন শেয়ার বিরতিতে" else "📺 আপনার স্ক্রিন শিক্ষার্থীদের দেখানো হচ্ছে")
+            .setContentText(if (student) "শিক্ষকের অনুমতিতে শেয়ার চলছে" else if (paused) "শিক্ষার্থীরা এখন কিছু দেখছে না" else "পর্দায় যা হচ্ছে সবাই দেখছে")
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .addAction(0, if (paused) "▶ চালু" else "⏸ বিরতি", act(ACTION_TOGGLE, 1))
+            .apply { if (!student) addAction(0, if (paused) "▶ চালু" else "⏸ বিরতি", act(ACTION_TOGGLE, 1)) }
             .addAction(0, "⏹ বন্ধ", act(ACTION_STOP, 2))
             .build()
     }
@@ -278,7 +322,9 @@ class ScreenCastService : Service() {
     }
 
     override fun onDestroy() {
+        if (student && !stopping) StudentShare.notify(false)
         stopping = true
+        try { uploader.shutdownNow() } catch (e: Exception) { /* উপেক্ষা */ }
         live = null
         try { cb?.let { unregisterComponentCallbacks(it) } } catch (e: Exception) { /* উপেক্ষা */ }
         try { handler?.removeCallbacksAndMessages(null) } catch (e: Exception) { /* উপেক্ষা */ }

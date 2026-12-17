@@ -576,6 +576,15 @@ private fun SettingsTab() {
             ) { Text("ব্যাটারি সেভার থেকে এই অ্যাপ বাদ দিন") }
         }
 
+        BjCard {
+            Text("🎓 এই ফোনের ভূমিকা", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Muted("এখন: শিক্ষক। ফোনটি শিক্ষার্থী হিসেবে ব্যবহার করতে চাইলে নিচে চাপুন; শিক্ষকে ফিরতে আপনার পিন লাগবে।")
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = { Settings.role = "student" }, modifier = Modifier.fillMaxWidth()) {
+                Text("শিক্ষার্থী মোডে যান")
+            }
+        }
+
         Muted("বুঝেছি? ১.০ — সব তথ্য শুধু আপনার ফোনে থাকে।")
         Spacer(Modifier.height(8.dp))
     }

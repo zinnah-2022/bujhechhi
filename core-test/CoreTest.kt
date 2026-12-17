@@ -204,6 +204,7 @@ fun main() {
     csvMathTest()
     blackCropTest()
     teamsTest()
+    stuShareTest()
     println(if (fails == 0) "\nALL PASSED" else "\n$fails FAILED")
     System.exit(if (fails == 0) 0 else 1)
 }
@@ -452,4 +453,59 @@ fun teamsTest() {
     check("recreate keeps custom name only within range", core.snapshot().teams.size == 3 && core.snapshot().teams[1].name == "আমার দল")
     core.teamsClear()
     check("teams cleared", core.snapshot().teams.isEmpty() && core.snapshot().students.all { it.team == -1 })
+}
+
+
+fun stuShareTest() {
+    val store = MemStore()
+    val core = ClassCore(store, random = java.util.Random(11))
+    val tr = Rec(); core.transport = tr
+    val s = core.startSession("শেয়ার")
+    for ((i, n) in listOf("রিয়া", "সুমি").withIndex()) {
+        core.onMessage("c$i", """{"t":"hello","cid":"device-s$i-aaaa","code":"${s.code}"}""")
+        core.onMessage("c$i", Json.write(mapOf("t" to "join", "name" to n)))
+    }
+    val snap0 = core.snapshot()
+    val riya = snap0.students.first { it.name == "রিয়া" }.sid
+    val sumi = snap0.students.first { it.name == "সুমি" }.sid
+    check("no stu share initially", snap0.stuShare == null && !core.stuViewAllowed(s.code))
+    // অনুমতি ছাড়া ছবি দেওয়া যায় না
+    check("upload denied without grant", !core.stuUploadAllowed(s.code, "device-s0-aaaa", riya))
+    core.onMessage("c0", """{"t":"sreq","sid":$riya}""")
+    var sn = core.snapshot()
+    check("request listed for teacher", sn.stuShare?.requests?.map { it.second } == listOf("রিয়া") && sn.stuShare?.presenterSid == 0L)
+    val st0 = tr.last("c0", "state")!!
+    check("student state shows own request", st0["ss"].asMap()!!["r"].asList()!!.size == 1 && (st0["ss"].asMap()!!["g"] as Number).toLong() == 0L)
+    check("still denied while only requested", !core.stuUploadAllowed(s.code, "device-s0-aaaa", riya))
+    // অন্যের নামে অনুরোধ চলে না
+    core.onMessage("c1", """{"t":"sreq","sid":$riya}""")
+    check("cannot request for another device's sid", core.snapshot().stuShare?.requests?.size == 1)
+    core.stuShareGrant(riya)
+    sn = core.snapshot()
+    check("granted: presenter set, request cleared", sn.stuShare?.presenterSid == riya && sn.stuShare?.requests?.isEmpty() == true)
+    check("upload allowed for owner device only", core.stuUploadAllowed(s.code, "device-s0-aaaa", riya) && !core.stuUploadAllowed(s.code, "device-s1-aaaa", riya) && !core.stuUploadAllowed("9999", "device-s0-aaaa", riya))
+    check("view allowed", core.stuViewAllowed(s.code))
+    val a = tr.last("c0", "state")!!; val b = tr.last("c1", "state")!!
+    check("presenter device: sg set, sc me=1", (a["ss"].asMap()!!["g"] as Number).toLong() == riya && a["sc"].asMap()!!["me"].toString().startsWith("1") && a["sc"].asMap()!!["u"].toString().startsWith("1"))
+    check("others see sc with name, me=0", b["sc"].asMap()!!["n"] == "রিয়া" && b["sc"].asMap()!!["me"].toString().startsWith("0"))
+    // একসাথে একজন: অন্যজনকে দিলে আগের জন বন্ধ
+    core.stuShareGrant(sumi)
+    check("second grant replaces first", !core.stuUploadAllowed(s.code, "device-s0-aaaa", riya) && core.stuUploadAllowed(s.code, "device-s1-aaaa", sumi))
+    // শিক্ষকের এক চাপে বন্ধ
+    core.stuShareStop()
+    check("teacher stop revokes", !core.stuViewAllowed(s.code) && core.snapshot().stuShare == null)
+    check("state back to no sc", tr.last("c1", "state")!!["sc"] == null)
+    // শিক্ষার্থী নিজে বন্ধ
+    core.stuShareGrant(riya)
+    core.onMessage("c0", """{"t":"sstop","sid":$riya}""")
+    check("student self-stop", !core.stuViewAllowed(s.code))
+    // সরিয়ে দিলে শেয়ারও বন্ধ
+    core.stuShareGrant(riya)
+    core.kick(riya)
+    check("kick stops share", !core.stuViewAllowed(s.code))
+    // ক্লাস শেষে সব সাফ
+    core.stuShareGrant(sumi)
+    core.endSession()
+    check("end session clears", !core.stuViewAllowed(s.code))
+    println("stuShareTest ok")
 }

@@ -2,14 +2,46 @@ package com.edurip.bujhechhi.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.security.MessageDigest
 
 /** শিক্ষকের সেটিংস (শুধু এই ফোনে থাকে)। */
 object Settings {
     private lateinit var p: SharedPreferences
 
     fun init(ctx: Context) {
-        if (!::p.isInitialized) p = ctx.applicationContext.getSharedPreferences("bj_settings", Context.MODE_PRIVATE)
+        if (!::p.isInitialized) {
+            p = ctx.applicationContext.getSharedPreferences("bj_settings", Context.MODE_PRIVATE)
+            _role.value = p.getString("role", "") ?: ""
+        }
     }
+
+    private val _role = MutableStateFlow("")
+
+    /** এই ফোনের ভূমিকা: "" (এখনো বাছাই হয়নি) | "teacher" | "student"। */
+    val roleFlow: StateFlow<String> = _role
+
+    var role: String
+        get() = _role.value
+        set(v) {
+            p.edit().putString("role", v).apply()
+            _role.value = v
+        }
+
+    fun hasPin(): Boolean = !(p.getString("pin_h", "") ?: "").isEmpty()
+
+    fun setPin(pin: String) = p.edit().putString("pin_h", hashPin(pin)).apply()
+
+    fun checkPin(pin: String): Boolean = hashPin(pin) == (p.getString("pin_h", "") ?: "")
+
+    private fun hashPin(pin: String): String =
+        MessageDigest.getInstance("SHA-256").digest(("bj-pin:$pin").toByteArray()).joinToString("") { "%02x".format(it) }
+
+    /** শিক্ষার্থী মোডে সর্বশেষ যে ক্লাসে যুক্ত হয়েছিল তার লিংক। */
+    var lastJoinUrl: String
+        get() = p.getString("last_join", "") ?: ""
+        set(v) = p.edit().putString("last_join", v).apply()
 
     var redThresholdPct: Int
         get() = p.getInt("red_pct", 30)

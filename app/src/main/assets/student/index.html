@@ -195,6 +195,9 @@ header h1{font-size:18px;margin:0;font-weight:700;flex:1;white-space:nowrap;over
 #vmsg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:24px;font-size:17px;color:#cbd0f0;pointer-events:none}
 #vmsg.tap{pointer-events:auto}
 .vfoot{padding:6px 12px calc(8px + env(safe-area-inset-bottom));text-align:center;font-size:13px;color:#9a9fc0;background:rgba(20,20,40,.96)}
+#ssPanel{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom));z-index:15;display:flex;justify-content:center;gap:8px;padding:0 14px;pointer-events:none}
+#ssPanel button{pointer-events:auto;border:0;border-radius:999px;padding:13px 20px;font:700 16px/1.2 inherit;font-family:inherit;color:#fff;background:#4f46e5;box-shadow:0 8px 22px rgba(49,46,129,.35)}
+#ssPanel #ssCancel{background:#64748b}
 #viewer.castmode #vmin,#viewer.castmode #vsave{display:none}
 #vexit{display:none;position:absolute;top:calc(10px + env(safe-area-inset-top));right:10px;z-index:4;width:44px;height:44px;border-radius:50%;
   background:rgba(0,0,0,.55);color:#fff;font-size:22px;border:1px solid rgba(255,255,255,.3);opacity:.7}
@@ -244,6 +247,7 @@ header h1{font-size:18px;margin:0;font-weight:700;flex:1;white-space:nowrap;over
   <div class="vfoot" id="vfoot">দুই আঙুলে জুম করুন · দুইবার ট্যাপ করলেও জুম হবে</div>
 </div>
 <button id="shareFab" type="button" hidden>📄 প্রশ্ন দেখুন</button>
+<div id="ssPanel" hidden><button id="ssBtn" type="button"></button><button id="ssCancel" type="button" hidden>বাতিল</button></div>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -363,6 +367,7 @@ function handle(m) {
       checkTeamChange(m);
       shareUpdate(m.sh || null);
       castUpdate(m.sc || null);
+      ssUpdate(m);
       if (tidChanged) { flashTopic(); buzz(60); }
       if (!m.profiles.length && !sheetOpen) openSheet();
       else if (m.profiles.length && sheetOpen && sheetJoinedPending) closeSheet();
@@ -936,21 +941,24 @@ $('#vsave').addEventListener('click', function () {
 
 
 // ---------------------------------------------------------------- স্ক্রিন শেয়ার (শুধু দেখা)
-var C = { on: false, paused: false, gen: 0, after: 0, url: null, running: false, first: true };
+var C = { on: false, paused: false, gen: 0, after: 0, url: null, running: false, first: true, u: false, n: '' };
 var viewerEl = $('#viewer');
 
 function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
 
 function castUpdate(sc) {
+  if (sc && sc.me) sc = null;                       // নিজের শেয়ার নিজে দেখার দরকার নেই
+  var u = !!(sc && sc.u), nm = (sc && sc.n) || '';
+  if (C.on && sc && (u !== C.u || (u && nm !== C.n))) castTeardown();   // শিক্ষক ↔ শিক্ষার্থী, বা অন্য শিক্ষার্থী
   var on = !!sc, was = C.on;
   C.paused = !!(sc && sc.p);
   if (!on) { if (was) castTeardown(); return; }
   if (!was) {
-    C.on = true; C.gen++; C.after = 0; C.first = true;
+    C.on = true; C.u = u; C.n = nm; C.gen++; C.after = 0; C.first = true;
     viewerEl.classList.add('castmode');
     V.ok = false; V.open = true;
-    $('#vtitle').textContent = '📺 শিক্ষকের স্ক্রিন';
-    $('#vfoot').textContent = 'শিক্ষক স্ক্রিন দেখাচ্ছেন · দুইবার ট্যাপ করলে পর্দা ভরে যায়';
+    $('#vtitle').textContent = u ? '📺 ' + nm + '-এর স্ক্রিন' : '📺 শিক্ষকের স্ক্রিন';
+    $('#vfoot').textContent = (u ? nm + ' স্ক্রিন দেখাচ্ছেন' : 'শিক্ষক স্ক্রিন দেখাচ্ছেন') + ' · দুইবার ট্যাপ করলে পর্দা ভরে যায়';
     viewerEl.hidden = false; $('#shareFab').hidden = true;
     vctx.clearRect(0, 0, vcan.width, vcan.height);
     vwrap.style.visibility = 'hidden';
@@ -976,7 +984,7 @@ function castLoop(gen) {
   C.running = true;
   (function step() {
     if (!C.on || C.paused || gen !== C.gen) { C.running = false; return; }
-    fetch('/scr?c=' + code + '&cid=' + CID + '&after=' + C.after, { cache: 'no-store' }).then(function (r) {
+    fetch((C.u ? '/sscr' : '/scr') + '?c=' + code + '&cid=' + CID + '&after=' + C.after, { cache: 'no-store' }).then(function (r) {
       if (r.status === 200) {
         C.after = parseInt(r.headers.get('X-Seq'), 10) || C.after;
         return r.blob().then(function (b) { if (gen === C.gen && !C.paused) showFrame(b); });
@@ -1010,6 +1018,45 @@ function castTeardown() {
   exitFull(); viewerEl.hidden = true;
   shareUpdate(V.pending || null);   // শেয়ার করা প্রশ্ন থাকলে আবার সেটাই দেখাবে
 }
+
+// ---------------------------------------------------------------- নিজের স্ক্রিন শেয়ার (শুধু অ্যাপে; শিক্ষকের অনুমতি লাগে)
+var APP = window.BujhechhiApp || null;
+var ssSharing = false;
+function ssUpdate(m) {
+  var panel = $('#ssPanel'), btn = $('#ssBtn'), cancel = $('#ssCancel');
+  if (!APP || !m || !m.profiles || !m.profiles.length) { panel.hidden = true; return; }
+  var ss = m.ss || { r: [], g: 0 };
+  var g = ss.g || 0, req = (ss.r || []).length > 0;
+  if (!g && ssSharing) { try { APP.stopShare(); } catch (e) {} ssSharing = false; }
+  panel.hidden = false;
+  cancel.hidden = true;
+  if (g) {
+    btn.dataset.a = ssSharing ? 'stop' : 'start'; btn.dataset.sid = g;
+    btn.textContent = ssSharing ? '⏹ শেয়ার বন্ধ করুন' : '▶ অনুমতি পেয়েছেন — স্ক্রিন শেয়ার শুরু করুন';
+  } else if (req) {
+    btn.dataset.a = 'wait'; btn.textContent = '⏳ শিক্ষকের অনুমতির অপেক্ষা…';
+    cancel.hidden = false; cancel.dataset.sid = ss.r[0];
+  } else {
+    btn.dataset.a = 'req'; btn.dataset.sid = active || 0;
+    btn.textContent = '🖥 আমার স্ক্রিন শেয়ার করতে চাই';
+  }
+}
+$('#ssBtn').addEventListener('click', function () {
+  var a = this.dataset.a, sid = parseInt(this.dataset.sid, 10) || 0;
+  if (a === 'req' && sid) { send({ t: 'sreq', sid: sid }); toast('শিক্ষকের কাছে অনুরোধ গেছে'); }
+  else if (a === 'start' && sid && APP) { try { APP.startShare(location.origin, code, CID, sid); } catch (e) { toast('শেয়ার শুরু করা যায়নি'); } }
+  else if (a === 'stop' && sid) { send({ t: 'sstop', sid: sid }); try { APP.stopShare(); } catch (e) {} ssSharing = false; ssUpdate(S); }
+});
+$('#ssCancel').addEventListener('click', function () {
+  var sid = parseInt(this.dataset.sid, 10) || 0;
+  if (sid) send({ t: 'sstop', sid: sid });
+});
+// অ্যাপ থেকে ডাকা হয়: শেয়ার চালু/বন্ধ হলে
+window.onAppShareState = function (on) {
+  var was = ssSharing; ssSharing = !!on;
+  if (was && !on && S && S.ss && S.ss.g) send({ t: 'sstop', sid: S.ss.g });
+  if (S) ssUpdate(S);
+};
 
 // ---------------------------------------------------------------- শুরু
 render();

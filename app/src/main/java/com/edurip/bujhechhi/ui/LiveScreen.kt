@@ -157,7 +157,7 @@ fun LiveScreen(onEnded: (Long) -> Unit, onEditQuiz: (Long) -> Unit) {
                 1 -> LiveQuizTab(live, onEditQuiz)
                 2 -> TeamsTab(live)
                 3 -> ShareTab(live.share)
-                4 -> CastTab(live.cast)
+                4 -> CastTab(live.cast, live.stuShare)
                 else -> ConnectTab(live, net)
             }
         }

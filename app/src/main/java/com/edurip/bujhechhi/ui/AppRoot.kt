@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.edurip.bujhechhi.data.Settings
 import com.edurip.bujhechhi.server.ClassEngine
 
 sealed interface Route {
@@ -17,6 +18,16 @@ sealed interface Route {
 
 @Composable
 fun AppRoot() {
+    val role by Settings.roleFlow.collectAsState()
+    when (role) {
+        "student" -> StudentScreen()
+        "teacher" -> TeacherRoot()
+        else -> RoleScreen()
+    }
+}
+
+@Composable
+private fun TeacherRoot() {
     val live by ClassEngine.live.collectAsState()
     var route by remember { mutableStateOf<Route>(Route.Home) }
 

@@ -15,7 +15,9 @@ import io.ktor.server.response.respond
 import kotlinx.coroutines.delay
 import io.ktor.server.response.respondBytes
 import io.ktor.server.response.respondText
+import io.ktor.server.request.receive
 import io.ktor.server.routing.get
+import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
 import io.ktor.server.websocket.DefaultWebSocketServerSession
 import io.ktor.server.websocket.WebSockets
@@ -41,6 +43,7 @@ class KtorHost(
     private val context: Context,
     private val core: ClassCore,
     private val hub: com.edurip.bujhechhi.core.ScreenHub,
+    private val stuHub: com.edurip.bujhechhi.core.ScreenHub,
 ) : ClassCore.Transport {
 
     private val conns = ConcurrentHashMap<String, DefaultWebSocketServerSession>()
@@ -199,6 +202,53 @@ class KtorHost(
                     call.response.header("X-Seq", f.seq.toString())
                     call.respondBytes(f.bytes, ContentType.Image.JPEG)
                 }
+            }
+            // শিক্ষার্থীর শেয়ার করা পর্দা দেখা (শিক্ষকের অনুমতি থাকলে)
+            get("/sscr") {
+                val c = call.request.queryParameters["c"].orEmpty()
+                val cid = call.request.queryParameters["cid"].orEmpty()
+                val after = call.request.queryParameters["after"]?.toLongOrNull() ?: 0L
+                if (!core.stuViewAllowed(c)) {
+                    call.respondText("off", status = HttpStatusCode.Conflict)
+                    return@get
+                }
+                stuHub.touch(cid)
+                val deadline = System.currentTimeMillis() + 8000
+                var f = stuHub.peek(after)
+                while (f == null && System.currentTimeMillis() < deadline && core.stuViewAllowed(c)) {
+                    delay(40)
+                    f = stuHub.peek(after)
+                }
+                if (f == null) {
+                    call.respond(HttpStatusCode.NoContent)
+                } else {
+                    stuHub.served(cid, f.bytes.size)
+                    call.response.header(HttpHeaders.CacheControl, "no-store")
+                    call.response.header("X-Seq", f.seq.toString())
+                    call.respondBytes(f.bytes, ContentType.Image.JPEG)
+                }
+            }
+            // শিক্ষার্থীর অ্যাপ থেকে পর্দার ছবি আসে; অনুমতি পাওয়া শিক্ষার্থীর নিজের ফোন ছাড়া নেয় না
+            post("/sup") {
+                val c = call.request.queryParameters["c"].orEmpty()
+                val cid = call.request.queryParameters["cid"].orEmpty()
+                val sid = call.request.queryParameters["sid"]?.toLongOrNull() ?: 0L
+                if (!core.stuUploadAllowed(c, cid, sid)) {
+                    call.respondText("off", status = HttpStatusCode.Conflict)
+                    return@post
+                }
+                val len = call.request.headers[HttpHeaders.ContentLength]?.toLongOrNull() ?: 0L
+                if (len <= 0L || len > 3_000_000L) {
+                    call.respondText("bad", status = HttpStatusCode.BadRequest)
+                    return@post
+                }
+                val bytes = call.receive<ByteArray>()
+                if (bytes.size < 4 || bytes[0] != 0xFF.toByte() || bytes[1] != 0xD8.toByte()) {
+                    call.respondText("bad", status = HttpStatusCode.BadRequest)
+                    return@post
+                }
+                stuHub.publish(bytes)
+                call.respondText("ok")
             }
             webSocket("/ws") {
                 val id = "c" + seq.incrementAndGet()

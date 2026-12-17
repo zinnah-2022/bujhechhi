@@ -38,6 +38,9 @@ data class LiveQuiz(
 /** স্ক্রিন শেয়ারের অবস্থা (শিক্ষকের স্ক্রিনের জন্য)। quality: ০ কম ডেটা, ১ স্বাভাবিক, ২ ভালো। */
 data class LiveCast(val paused: Boolean, val quality: Int)
 
+/** শিক্ষার্থীর স্ক্রিন শেয়ার: কে শেয়ার করছে এবং কারা অনুমতি চাইছে। */
+data class LiveStuShare(val presenterSid: Long, val presenterName: String, val requests: List<Pair<Long, String>>)
+
 data class LiveStroke(val k: Int, val color: String, val pts: List<Double>)
 
 /** শেয়ার করা প্রশ্ন (ছবি/PDF-এর পাতা)। strokes শুধু বর্তমান পাতার দাগ। */
@@ -73,6 +76,7 @@ data class LiveSnapshot(
     val teams: List<LiveTeam> = emptyList(),
     val teamBoard: List<LiveTeamScore> = emptyList(),
     val teamBoardFinal: Boolean = false,
+    val stuShare: LiveStuShare? = null,
 ) {
     companion object {
         val EMPTY = LiveSnapshot(
@@ -144,6 +148,8 @@ class ClassCore(
     private var castOn = false
     private var castPaused = false
     private var castQ = 1
+    private val stuReq = LinkedHashSet<Long>()
+    private var stuPresenter = 0L
     private var session: SessionInfo? = null
     private val participants = LinkedHashMap<Long, Participant>()
     private val nameIndex = HashMap<String, Long>()
@@ -222,6 +228,7 @@ class ClassCore(
         session = info
         participants.clear(); nameIndex.clear(); devices.clear(); connToCid.clear()
         topic = null; topicNo = 0; topicHistory.clear(); fb.clear(); run = null; lastResult = null; share = null; castOn = false; castPaused = false
+        stuReq.clear(); stuPresenter = 0L
         alertLatched = false
         roster.clear(); roster.addAll(store.rosterAll())
         bindings.clear(); bindings.putAll(store.bindings())
@@ -248,6 +255,7 @@ class ClassCore(
         teams.clear(); teamOf.clear()
         participants.clear(); nameIndex.clear(); devices.clear(); connToCid.clear()
         topic = null; fb.clear(); run = null; lastResult = null; share = null; castOn = false; castPaused = false
+        stuReq.clear(); stuPresenter = 0L
         dirty = true
         return s.id
     }
@@ -271,7 +279,7 @@ class ClassCore(
     fun kick(sid: Long, block: Boolean = false) = locked {
         val p = participants.remove(sid) ?: return@locked
         nameIndex.remove(nameKey(p.name))
-        fb.remove(sid); teamOf.remove(sid)
+        fb.remove(sid); teamOf.remove(sid); stuDrop(sid)
         kickedSids.add(sid)
         val d = devices[p.cid]
         if (d != null) {
@@ -293,7 +301,7 @@ class ClassCore(
         val p = participants.remove(sid)
         if (p != null) {
             nameIndex.remove(nameKey(p.name))
-            fb.remove(sid); teamOf.remove(sid)
+            fb.remove(sid); teamOf.remove(sid); stuDrop(sid)
             kickedSids.add(sid)
             devices[p.cid]?.let { d -> d.sids.remove(sid); pushState(d) }
         }
@@ -536,6 +544,59 @@ class ClassCore(
 
     fun castQualityNow(): Int = synchronized(lock) { castQ }
 
+    // ---------------------------------------------------------------- শিক্ষার্থীর স্ক্রিন শেয়ার (শিক্ষকের অনুমতিতে)
+
+    private fun stuDrop(sid: Long) {
+        stuReq.remove(sid)
+        if (stuPresenter == sid) stuPresenter = 0L
+    }
+
+    /** শিক্ষক অনুমতি দিলে এই শিক্ষার্থী শেয়ার করতে পারে; আগে কেউ শেয়ার করলে সে বন্ধ হয় (একসাথে একজন)। */
+    fun stuShareGrant(sid: Long) = locked {
+        if (session == null || !participants.containsKey(sid)) return@locked
+        stuReq.remove(sid)
+        stuPresenter = sid
+        broadcastState()
+    }
+
+    fun stuShareDeny(sid: Long) = locked {
+        if (!stuReq.remove(sid)) return@locked
+        broadcastState()
+    }
+
+    /** শিক্ষক এক চাপে বন্ধ করেন (অনুমতিও ফিরিয়ে নেওয়া হয়)। */
+    fun stuShareStop() = locked {
+        if (stuPresenter == 0L) return@locked
+        stuPresenter = 0L
+        broadcastState()
+    }
+
+    /** শিক্ষার্থী/শিক্ষক কেউ শেয়ার চালু আছে কিনা এবং শিক্ষার্থীর ছবি দেওয়ার আগে যাচাই। */
+    fun stuUploadAllowed(code: String, cid: String, sid: Long): Boolean = synchronized(lock) {
+        val s = session ?: return false
+        stuPresenter != 0L && stuPresenter == sid && code == s.code && participants[sid]?.cid == cid
+    }
+
+    /** দেখার জন্য: কোড মিললে এবং কেউ শেয়ার করছে। */
+    fun stuViewAllowed(code: String): Boolean = synchronized(lock) {
+        val s = session ?: return false
+        stuPresenter != 0L && code == s.code
+    }
+
+    private fun stuRequest(dev: Device, m: Map<*, *>) {
+        val sid = m.long("sid") ?: return
+        if (sid !in dev.sids || stuPresenter == sid) return
+        if (stuReq.add(sid)) broadcastState()
+    }
+
+    private fun stuCancel(dev: Device, m: Map<*, *>) {
+        val sid = m.long("sid") ?: return
+        if (sid !in dev.sids) return
+        var ch = stuReq.remove(sid)
+        if (stuPresenter == sid) { stuPresenter = 0L; ch = true }
+        if (ch) broadcastState()
+    }
+
     // ---------------------------------------------------------------- প্রশ্ন শেয়ার (ছবি/PDF পাতা)
 
     /** নতুন শেয়ার তৈরি (শুরুতে লুকানো)। ছবির ফাইল রাখা ও পাঠানো নেটওয়ার্ক স্তরের কাজ। আইডি ফেরত দেয়, না হলে ০। */
@@ -660,6 +721,8 @@ class ClassCore(
                     "fb" -> feedback(dev, m)
                     "ans" -> answer(dev, m)
                     "roster" -> sendRoster(dev)
+                    "sreq" -> stuRequest(dev, m)
+                    "sstop" -> stuCancel(dev, m)
                 }
             }
         }
@@ -809,7 +872,7 @@ class ClassCore(
         if (!dev.sids.remove(sid)) return
         val p = participants.remove(sid)
         if (p != null) nameIndex.remove(nameKey(p.name))
-        teamOf.remove(sid)
+        teamOf.remove(sid); stuDrop(sid)
         if (bindings[sid] == dev.cid) {
             bindings.remove(sid)
             store.bindClear(sid)
@@ -908,6 +971,15 @@ class ClassCore(
         )
     }
 
+    /** শিক্ষার্থী শেয়ার করলে সেটাই "sc" (u=1, n=নাম, me=১ হলে নিজের ফোনে দেখানো হয় না); নইলে শিক্ষকের স্ক্রিন। */
+    private fun stuCastJson(dev: Device): Any? {
+        if (stuPresenter != 0L) {
+            val p = participants[stuPresenter]
+            return mapOf("p" to 0, "u" to 1, "n" to (p?.name ?: ""), "me" to (if (stuPresenter in dev.sids) 1 else 0))
+        }
+        return if (castOn) mapOf("p" to (if (castPaused) 1 else 0)) else null
+    }
+
     private fun stateJson(dev: Device): String {
         val s = session ?: return err("nosession")
         val r = run
@@ -973,7 +1045,8 @@ class ClassCore(
                 "teams" to (if (teams.isEmpty()) null else teams.mapIndexed { i, t -> mapOf("i" to i, "n" to t.name, "c" to t.color) }),
                 "tb" to teamBoardJson(),
                 "sh" to shareView,
-                "sc" to (if (castOn) mapOf("p" to (if (castPaused) 1 else 0)) else null),
+                "sc" to stuCastJson(dev),
+                "ss" to mapOf("r" to dev.sids.filter { it in stuReq }, "g" to (if (stuPresenter != 0L && stuPresenter in dev.sids) stuPresenter else 0L)),
             ),
         )
     }
@@ -1058,6 +1131,10 @@ class ClassCore(
             teamBoardFinal = run == null,
             quiz = liveQuiz,
             cast = if (castOn) LiveCast(castPaused, castQ) else null,
+            stuShare = if (stuPresenter == 0L && stuReq.isEmpty()) null else LiveStuShare(
+                stuPresenter, participants[stuPresenter]?.name ?: "",
+                stuReq.mapNotNull { id -> participants[id]?.let { id to it.name } },
+            ),
             share = share?.let { sh ->
                 LiveShare(
                     sh.id, sh.n, sh.page, sh.visible, sh.allowSave,

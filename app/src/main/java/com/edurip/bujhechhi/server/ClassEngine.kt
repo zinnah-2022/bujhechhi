@@ -30,6 +30,8 @@ object ClassEngine {
         private set
 
     val screenHub = com.edurip.bujhechhi.core.ScreenHub()
+    /** শিক্ষার্থীর শেয়ার করা পর্দার ছবি (একসাথে একজন)। */
+    val stuHub = com.edurip.bujhechhi.core.ScreenHub()
     @Volatile var castPaused = false
         private set
 
@@ -68,7 +70,7 @@ object ClassEngine {
         init(ctx)
         val a = app ?: return Result.failure(IllegalStateException("init হয়নি"))
         if (core.isActive()) return Result.success(SessionInfo(0, "", "", 0))
-        val h = KtorHost(a, core, screenHub)
+        val h = KtorHost(a, core, screenHub, stuHub)
         val port = try {
             h.start()
         } catch (e: Exception) {
@@ -95,6 +97,7 @@ object ClassEngine {
     @Synchronized
     fun endClass(): Long {
         castStop()
+        stuHub.reset()
         val id = core.endSession()
         deleteShareFiles()
         stopTicker()
@@ -182,6 +185,19 @@ object ClassEngine {
     }
 
     fun castQuality(q: Int) = core.castQuality(q)
+
+    // ---- শিক্ষার্থীর স্ক্রিন শেয়ার (শিক্ষকের অনুমতিতে)
+    fun stuGrant(sid: Long) {
+        stuHub.reset()
+        core.stuShareGrant(sid)
+    }
+
+    fun stuStop() {
+        core.stuShareStop()
+        stuHub.reset()
+    }
+
+    fun stuDeny(sid: Long) = core.stuShareDeny(sid)
 
     @Synchronized
     fun castStop() {
