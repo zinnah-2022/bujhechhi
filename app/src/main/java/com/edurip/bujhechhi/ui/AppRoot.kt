@@ -19,11 +19,8 @@ sealed interface Route {
 @Composable
 fun AppRoot() {
     val role by Settings.roleFlow.collectAsState()
-    when (role) {
-        "student" -> StudentScreen()
-        "teacher" -> TeacherRoot()
-        else -> RoleScreen()
-    }
+    // শিক্ষক হিসেবে সেট না থাকলে (নতুন ইনস্টল সহ) সবাই সরাসরি শিক্ষার্থীর স্ক্যানার পায়
+    if (role == "teacher") TeacherRoot() else StudentScreen()
 }
 
 @Composable

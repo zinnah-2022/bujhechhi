@@ -50,6 +50,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -120,7 +122,17 @@ private fun JoinScreen(onJoin: (String) -> Unit, onTeacher: () -> Unit) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("বুঝেছি?", fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, color = Indigo)
+        Text(
+            "বুঝেছি?", fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, color = Indigo,
+            // লুকানো পথ: লোগো ৩ সেকেন্ড চেপে ধরলে শিক্ষক হওয়ার পিন চায়
+            modifier = Modifier.pointerInput(Unit) {
+                detectTapGestures(onPress = {
+                    val t0 = System.currentTimeMillis()
+                    tryAwaitRelease()
+                    if (System.currentTimeMillis() - t0 >= 2500) onTeacher()
+                })
+            },
+        )
         Text("শিক্ষার্থী", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(10.dp))
         Text(
@@ -157,8 +169,6 @@ private fun JoinScreen(onJoin: (String) -> Unit, onTeacher: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             Text(err, color = Red, fontSize = 13.sp)
         }
-        Spacer(Modifier.height(28.dp))
-        TextButton(onClick = onTeacher) { Text("আমি শিক্ষক (পিন লাগবে)", fontSize = 13.sp) }
     }
 }
 

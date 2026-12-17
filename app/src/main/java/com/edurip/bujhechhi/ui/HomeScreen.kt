@@ -578,7 +578,7 @@ private fun SettingsTab() {
 
         BjCard {
             Text("🎓 এই ফোনের ভূমিকা", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Muted("এখন: শিক্ষক। ফোনটি শিক্ষার্থী হিসেবে ব্যবহার করতে চাইলে নিচে চাপুন; শিক্ষকে ফিরতে আপনার পিন লাগবে।")
+            Muted("এখন: শিক্ষক। ফোনটি শিক্ষার্থী হিসেবে ব্যবহার করতে চাইলে নিচে চাপুন। শিক্ষকে ফিরতে লোগো (বুঝেছি?) ৩ সেকেন্ড চেপে ধরে পিন দিন।")
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { Settings.role = "student" }, modifier = Modifier.fillMaxWidth()) {
                 Text("শিক্ষার্থী মোডে যান")
