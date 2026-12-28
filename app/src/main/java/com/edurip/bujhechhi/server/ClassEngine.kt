@@ -87,6 +87,7 @@ object ClassEngine {
         } catch (e: Exception) {
             // সার্ভিস না চললেও ক্লাস চলবে, তবে স্ক্রিন বন্ধ হলে থেমে যেতে পারে
         }
+        Discovery.startResponder(a, port)
         refreshNet(port)
         startTicker()
         _live.value = core.snapshot()
@@ -101,6 +102,7 @@ object ClassEngine {
         val id = core.endSession()
         deleteShareFiles()
         stopTicker()
+        Discovery.stopResponder()
         val h = host
         host = null
         // "ক্লাস শেষ" বার্তা শিক্ষার্থীদের কাছে পৌঁছানোর সময় দিয়ে তারপর সার্ভার বন্ধ

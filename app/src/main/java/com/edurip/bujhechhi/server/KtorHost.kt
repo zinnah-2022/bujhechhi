@@ -159,6 +159,7 @@ class KtorHost(
                 }
             }
             get("/health") { call.respondText("ok") }
+            get("/bj") { call.respondText("bujhechhi") }
             // শিক্ষকের শেয়ার করা প্রশ্নের ছবি। কোড মিললে, শেয়ার দেখানো অবস্থায় থাকলে তবেই দেয়।
             get("/img/{id}/{page}") {
                 val id = call.parameters["id"]?.toLongOrNull()

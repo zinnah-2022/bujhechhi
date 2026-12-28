@@ -678,6 +678,12 @@ private fun ConnectTab(live: LiveSnapshot, net: NetInfo) {
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
             ) { Text("⬇️  প্রিন্টের পোস্টার ডাউনলোড", fontSize = 13.sp) }
             BjCard(Modifier.fillMaxWidth()) {
+                Text("📌 দেয়ালের স্থায়ী QR", fontWeight = FontWeight.Bold)
+                Muted("ছাপিয়ে দেয়ালে লাগান; এটা কখনো বদলায় না। শিক্ষার্থী অ্যাপ দিয়ে স্ক্যান করে শুধু ক্লাসের কোড (${bn(live.code)}) দেবে।", Modifier.padding(top = 4.dp), size = 14)
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QrCode(com.edurip.bujhechhi.server.Discovery.JOIN_QR, 200.dp) }
+            }
+            BjCard(Modifier.fillMaxWidth()) {
                 Text("QR না চললে ব্রাউজারে এই ঠিকানা লিখুন", fontWeight = FontWeight.SemiBold)
                 Text(base ?: "", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp))
                 Muted("তারপর কোড ${bn(live.code)} দিন। শিক্ষার্থীর ফোন অবশ্যই এই একই ওয়াইফাইতে যুক্ত থাকতে হবে।", Modifier.padding(top = 4.dp), size = 14)

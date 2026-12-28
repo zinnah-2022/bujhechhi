@@ -37,7 +37,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import com.edurip.bujhechhi.server.Discovery
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -104,14 +112,52 @@ private fun JoinScreen(onJoin: (String) -> Unit, onTeacher: () -> Unit) {
     var link by remember { mutableStateOf("") }
     var err by remember { mutableStateOf("") }
     val last = remember { Settings.lastJoinUrl }
+    var askCode by remember { mutableStateOf(false) }
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    if (askCode) {
+        AlertDialog(
+            onDismissRequest = { if (!busy) askCode = false },
+            title = { Text("ক্লাসের কোড দিন") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("শিক্ষকের ফোন/বোর্ডে যে ৪ সংখ্যার কোড দেখাচ্ছে সেটা লিখুন।", fontSize = 13.sp)
+                    OutlinedTextField(
+                        value = code, onValueChange = { code = it.filter(Char::isDigit).take(4); err = "" },
+                        label = { Text("কোড") }, singleLine = true, enabled = !busy,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    )
+                    if (busy) Text("শিক্ষকের ফোন খোঁজা হচ্ছে…", fontSize = 13.sp)
+                    if (err.isNotEmpty()) Text(err, color = Red, fontSize = 13.sp)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy && code.length == 4, onClick = {
+                    busy = true; err = ""
+                    scope.launch {
+                        val base = withContext(Dispatchers.IO) { Discovery.find(ctx) }
+                        busy = false
+                        if (base != null) { askCode = false; onJoin("$base/?c=$code") }
+                        else err = "শিক্ষকের ফোন পাওয়া যায়নি। শিক্ষকের হটস্পট/ওয়াইফাইয়ে যুক্ত আছেন কিনা এবং ক্লাস চালু আছে কিনা দেখুন।"
+                    }
+                }) { Text("যুক্ত হোন") }
+            },
+            dismissButton = { TextButton(enabled = !busy, onClick = { askCode = false }) { Text("বাতিল") } },
+        )
+    }
 
     fun scan() {
         try {
             val opts = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
             GmsBarcodeScanning.getClient(ctx, opts).startScan()
                 .addOnSuccessListener { b ->
-                    val j = parseJoinUrl(b.rawValue ?: "")
-                    if (j != null) onJoin(j) else err = "এটা শিক্ষকের ক্লাসের QR কোড নয়"
+                    val raw = b.rawValue ?: ""
+                    if (Discovery.isJoinQr(raw)) { askCode = true }
+                    else {
+                        val j = parseJoinUrl(raw)
+                        if (j != null) onJoin(j) else err = "এটা শিক্ষকের ক্লাসের QR কোড নয়"
+                    }
                 }
                 .addOnCanceledListener { }
                 .addOnFailureListener { err = "স্ক্যানার খোলা যায়নি। নিচে লিংক পেস্ট করে যুক্ত হোন।" }

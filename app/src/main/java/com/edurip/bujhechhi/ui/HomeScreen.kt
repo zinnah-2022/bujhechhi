@@ -577,6 +577,13 @@ private fun SettingsTab() {
         }
 
         BjCard {
+            Text("📌 দেয়ালের স্থায়ী QR", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+            Muted("ছাপিয়ে শ্রেণিকক্ষের দেয়ালে লাগান। এটা কখনো বদলায় না; শিক্ষার্থী অ্যাপ দিয়ে স্ক্যান করে শুধু সেদিনের ক্লাস কোড দেবে।")
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { QrCode(com.edurip.bujhechhi.server.Discovery.JOIN_QR, 220.dp) }
+        }
+        Spacer(Modifier.height(12.dp))
+        BjCard {
             Text("🎓 এই ফোনের ভূমিকা", fontWeight = FontWeight.Bold, fontSize = 17.sp)
             Muted("এখন: শিক্ষক। ফোনটি শিক্ষার্থী হিসেবে ব্যবহার করতে চাইলে নিচে চাপুন। শিক্ষকে ফিরতে লোগো (বুঝেছি?) ৩ সেকেন্ড চেপে ধরে পিন দিন।")
             Spacer(Modifier.height(8.dp))
